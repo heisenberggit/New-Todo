@@ -1,0 +1,14 @@
+# 统一换行，避免 Windows 提交把整个仓库标成改动
+* text=auto eol=lf
+
+# 脚本需要 CRLF 才能在 Windows 上双击运行
+*.bat text eol=crlf
+gradlew text eol=lf
+
+# 二进制资源不做行尾转换与差异比对
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.jar binary
+*.db binary

@@ -1,0 +1,31 @@
+# ---------------- 构建产物 ----------------
+build/
+**/build/
+.gradle/
+.kotlin/
+local.properties
+*.hprof
+
+# ---------------- IDE / 系统 ----------------
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ---------------- 本机工具目录 ----------------
+.security/
+.workbuddy/
+.backup-*/
+
+# ---------------- 第三方二进制与内部素材，不入库 ----------------
+NI/
+参考图/
+qa-shots/
+项目完整报告-*.md
+
+# ---------------- 素材处理脚手架 ----------------
+# 壁纸来源与许可见 wallpapers-src/CREDITS.md（保留），中间调试图不入库
+wallpapers-src/icon-check.jpg
+wallpapers-src/run-check.png
+
