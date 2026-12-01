@@ -29,8 +29,14 @@ jobs:
           distribution: temurin
           java-version: '25'
 
-      - name: 安装 Android SDK
-        uses: android-actions/setup-android@v3
+      - name: 准备 Android SDK
+        run: |
+          # ubuntu 运行器已预装 Android SDK，只需补装缺失的平台并接受许可
+          SDKMANAGER=$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -n1)
+          echo "sdkmanager: $SDKMANAGER"
+          if [ -z "$SDKMANAGER" ]; then echo "::error::未找到 sdkmanager"; exit 1; fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37" > /dev/null 2>&1 || echo "::warning::platform 37 预装失败，交由 AGP 自行下载"
 
       - name: 切换为海外可用源
         run: |
