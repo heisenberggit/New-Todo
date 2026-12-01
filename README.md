@@ -1,5 +1,8 @@
 # NewTodo
 
+[![CI](https://github.com/heisenberggit/New-Todo/actions/workflows/ci.yml/badge.svg)](https://github.com/heisenberggit/New-Todo/actions/workflows/ci.yml)
+[![Release](https://github.com/heisenberggit/New-Todo/actions/workflows/release.yml/badge.svg)](https://github.com/heisenberggit/New-Todo/actions/workflows/release.yml)
+
 一个用 Kotlin + Compose Multiplatform 编写的待办应用，桌面端（Windows 便携版）与安卓端共用同一套 UI 与数据层。
 
 ## 功能
@@ -50,6 +53,64 @@
 ./gradlew :android:assembleDebug
 # 产物：android/build/outputs/apk/debug/
 ```
+
+## 自动化构建与发布
+
+仓库内置两个 GitHub Actions 工作流，克隆后无需配置本地环境即可完成构建与发版。
+
+| 工作流 | 触发条件 | 作用 |
+|---|---|---|
+| `CI` | 推送到 `main`、发起 PR、手动触发 | 验证桌面端与安卓端能否编译通过，不上传产物 |
+| `Release` | 推送 `v*` 标签、手动触发 | 构建安装包并发布到 Releases |
+
+### 发一个版本
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+工作流会解析版本号（`v1.0.0` → `1.0.0`，`versionCode` = 10000），构建完成后在 Releases 页面生成：
+
+- `NewTodo-1.0.0-windows-x64.zip` —— 解压即用，内置裁剪后的运行时，不需要单独装 JDK
+- `NewTodo-1.0.0-android.apk` —— 可直接安装
+
+如果不方便打标签，也可以在 Actions 页面手动运行 `Release` 工作流并填版本号。
+
+### 本地覆盖版本号
+
+两个构建脚本都支持通过环境变量指定版本，未设置时使用 `1.0.0` / `1`：
+
+```bash
+NEWTODO_VERSION_NAME=1.2.3 NEWTODO_VERSION_CODE=10203 ./gradlew :android:assembleRelease
+```
+
+### 安卓正式签名
+
+默认使用 debug 签名，产出的 APK 可直接安装，但不适合上架应用商店。要改用正式签名，在仓库 **Settings → Secrets and variables → Actions** 中添加：
+
+| Secret | 内容 |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | keystore 文件的 Base64 编码 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | 密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 密钥密码 |
+
+生成 Base64：
+
+```bash
+# Linux / macOS
+base64 -w 0 release.jks > keystore.txt
+```
+
+```powershell
+# Windows
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks")) | Set-Content keystore.txt
+```
+
+未配置以上 Secret 时工作流不会失败，会自动回落到 debug 签名。
+
+> CI 环境下构建脚本会自动把腾讯云镜像换成官方源，本地构建仍使用原配置，不受影响。
 
 ## 项目结构
 

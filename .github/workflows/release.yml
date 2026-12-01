@@ -1,0 +1,199 @@
+name: Release
+
+# 发行流程：打 v* 标签（或手动触发）后构建安装包并发布到 Releases
+# 产物不放 artifact 长期保存，而是挂到 Release 附件（公开仓库不计入存储配额）
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，例如 1.0.0（不带 v）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: 解析版本号
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.parse.outputs.name }}
+      code: ${{ steps.parse.outputs.code }}
+    steps:
+      - name: 解析
+        id: parse
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ inputs.version }}"
+          else
+            RAW="${GITHUB_REF_NAME#v}"
+          fi
+          NAME="${RAW%%-*}"
+          if ! echo "$NAME" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::版本号必须是 x.y.z 格式，当前为 '$NAME'"
+            exit 1
+          fi
+          CODE=$(echo "$NAME" | awk -F. '{printf "%d", ($1*10000)+($2*100)+$3}')
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "版本 $NAME / versionCode $CODE"
+
+  android:
+    name: 构建 APK
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: 安装 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 切换为海外可用源
+        run: |
+          sed -i '/mirrors\.cloud\.tencent\.com/d' settings.gradle.kts
+          sed -i 's#mirrors\.cloud\.tencent\.com/gradle/gradle-#services.gradle.org/distributions/gradle-#' gradle/wrapper/gradle-wrapper.properties
+          sed -i 's/-Xmx8G/-Xmx4g/g' gradle.properties
+          chmod +x gradlew
+
+      - name: 缓存 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 构建 APK
+        env:
+          NEWTODO_VERSION_NAME: ${{ needs.version.outputs.name }}
+          NEWTODO_VERSION_CODE: ${{ needs.version.outputs.code }}
+          # 未配置以下 secrets 时，构建脚本自动回落到 debug 签名（仍可直接安装）
+          NEWTODO_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          NEWTODO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NEWTODO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NEWTODO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :android:assembleRelease --no-daemon --stacktrace
+
+      - name: 校验签名类型
+        run: |
+          APK=$(ls android/build/outputs/apk/release/*.apk | head -n1)
+          echo "产物: $APK"
+          "$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | tail -n1)/apksigner" verify --print-certs "$APK" || true
+
+      - name: 整理产物
+        run: |
+          mkdir -p dist
+          cp android/build/outputs/apk/release/*.apk "dist/NewTodo-${{ needs.version.outputs.name }}-android.apk"
+          ls -lh dist
+
+      - name: 暂存产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: dist/*.apk
+          retention-days: 3
+
+  desktop:
+    name: 构建桌面端
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: 切换为海外可用源
+        shell: pwsh
+        run: |
+          $p = 'settings.gradle.kts'
+          $c = Get-Content -LiteralPath $p
+          $c | Where-Object { $_ -notmatch 'mirrors\.cloud\.tencent\.com' } | Set-Content -LiteralPath $p -Encoding utf8
+
+          $p = 'gradle/wrapper/gradle-wrapper.properties'
+          $c = Get-Content -LiteralPath $p
+          $c -replace 'mirrors\.cloud\.tencent\.com/gradle/gradle-', 'services.gradle.org/distributions/gradle-' |
+            Set-Content -LiteralPath $p -Encoding utf8
+
+          $p = 'gradle.properties'
+          $c = Get-Content -LiteralPath $p
+          $c -replace '-Xmx8G', '-Xmx4g' | Set-Content -LiteralPath $p -Encoding utf8
+
+      - name: 缓存 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 打包应用映像
+        env:
+          NEWTODO_VERSION_NAME: ${{ needs.version.outputs.name }}
+        run: .\gradlew.bat :desktop:createDistributable --no-daemon --stacktrace
+
+      - name: 压缩为 zip
+        shell: pwsh
+        run: |
+          $src = 'desktop/build/compose/binaries/main/app/NewTodo'
+          if (-not (Test-Path -LiteralPath $src)) { throw "未找到产物目录: $src" }
+          $ver = '${{ needs.version.outputs.name }}'
+          New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
+          $zip = "dist/NewTodo-$ver-windows-x64.zip"
+          Compress-Archive -Path $src -DestinationPath $zip -CompressionLevel Optimal
+          $mb = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
+          "压缩后: $mb MB"
+          if ($mb -gt 2000) { throw "超过 Release 单文件 2GB 限制" }
+
+      - name: 暂存产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: dist/*.zip
+          retention-days: 3
+
+  publish:
+    name: 发布到 Releases
+    needs: [ version, android, desktop ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载全部产物
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 列出产物
+        run: ls -lh dist
+
+      - name: 创建 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.version.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: NewTodo ${{ needs.version.outputs.name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## 下载
+
+            | 平台 | 文件 | 说明 |
+            |---|---|---|
+            | Windows | `NewTodo-${{ needs.version.outputs.name }}-windows-x64.zip` | 解压后运行 `NewTodo.exe`，免安装 |
+            | Android | `NewTodo-${{ needs.version.outputs.name }}-android.apk` | 需 Android 8.0（API 26）及以上 |
+
+            应用需要运行环境自带 JDK 吗？不需要，桌面版已内置裁剪后的运行时。
+          files: dist/*

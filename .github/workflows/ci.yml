@@ -1,0 +1,85 @@
+name: CI
+
+# 日常验证：只确认代码能编译通过，不上传构建产物
+# 公开仓库的标准 runner 不计费，产物存储另有 500MB 配额，这里不占用
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android 编译
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: 安装 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 切换为海外可用源
+        run: |
+          sed -i '/mirrors\.cloud\.tencent\.com/d' settings.gradle.kts
+          sed -i 's#mirrors\.cloud\.tencent\.com/gradle/gradle-#services.gradle.org/distributions/gradle-#' gradle/wrapper/gradle-wrapper.properties
+          sed -i 's/-Xmx8G/-Xmx4g/g' gradle.properties
+          chmod +x gradlew
+          grep -n "gradle-9" gradle/wrapper/gradle-wrapper.properties
+
+      - name: 缓存 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 编译 Android
+        run: ./gradlew :android:assembleDebug --no-daemon --stacktrace
+
+  desktop:
+    name: 桌面端编译
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: 切换为海外可用源
+        shell: pwsh
+        run: |
+          $p = 'settings.gradle.kts'
+          $c = Get-Content -LiteralPath $p
+          $c | Where-Object { $_ -notmatch 'mirrors\.cloud\.tencent\.com' } | Set-Content -LiteralPath $p -Encoding utf8
+
+          $p = 'gradle/wrapper/gradle-wrapper.properties'
+          $c = Get-Content -LiteralPath $p
+          $c -replace 'mirrors\.cloud\.tencent\.com/gradle/gradle-', 'services.gradle.org/distributions/gradle-' |
+            Set-Content -LiteralPath $p -Encoding utf8
+
+          $p = 'gradle.properties'
+          $c = Get-Content -LiteralPath $p
+          $c -replace '-Xmx8G', '-Xmx4g' | Set-Content -LiteralPath $p -Encoding utf8
+
+          Select-String -Path 'gradle/wrapper/gradle-wrapper.properties' -Pattern 'gradle-9'
+
+      - name: 缓存 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 编译桌面端
+        run: .\gradlew.bat :desktop:compileKotlinDesktop --no-daemon --stacktrace
