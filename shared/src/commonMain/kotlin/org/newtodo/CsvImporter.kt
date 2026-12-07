@@ -8,7 +8,7 @@ import org.newtodo.sync.generateUuid
 import java.io.File
 
 /**
- * Imports CSV exports from common to-do apps. Each CSV file is one list; the filename
+ * Imports Microsoft To-Do CSV exports. Each CSV file is one list; the filename
  * (without extension) becomes the list name. Expected columns:
  * Subject,Start Date,Due Date,Status,Date Completed,Priority,Categories,Body
  */

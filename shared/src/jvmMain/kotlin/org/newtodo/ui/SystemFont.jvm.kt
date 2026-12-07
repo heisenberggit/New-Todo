@@ -9,6 +9,11 @@ actual fun systemFontFamily(name: String?): FontFamily? {
     return runCatching { FontFamily(Font(name)) }.getOrNull()
 }
 
-actual fun availableSystemFonts(): List<String> = runCatching {
-    GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toList().sorted()
-}.getOrDefault(emptyList())
+// 首次枚举 Windows 字体家族约 2 秒，进程内只做一次
+private val systemFontNames: List<String> by lazy {
+    runCatching {
+        GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toList().sorted()
+    }.getOrDefault(emptyList())
+}
+
+actual fun availableSystemFonts(): List<String> = systemFontNames

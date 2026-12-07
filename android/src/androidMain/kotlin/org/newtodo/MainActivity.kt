@@ -1,9 +1,11 @@
 package org.newtodo
 
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,7 +13,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -39,7 +40,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // 系统栏保持全透明：让清单主题色/背景图一直铺到状态栏与导航栏后面。
+        // 默认的 auto() 会在浅色模式下给状态栏叠一层半透明白，背景图透不出来。
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         AppContext.application = applicationContext
         db = buildDatabase(
             dbPath = getDatabasePath("newtodo.db").absolutePath,
@@ -129,10 +135,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // 只处理键盘避让；状态栏/导航栏由 UI 层按页面背景自行避让，
+            // 这样清单背景图才能铺到状态栏与导航栏后面
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .systemBarsPadding()
                     .imePadding()
                     .semantics { testTagsAsResourceId = true },
             ) {

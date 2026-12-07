@@ -5,7 +5,7 @@ import org.newtodo.data.TodoListDao
 import java.io.File
 
 /**
- * Exports the whole database to one CSV file per list (importable by common to-do apps
+ * Exports the whole database to one CSV file per list (Microsoft To-Do importable
  * format). Each list becomes a file named after the list.
  */
 class CsvExporter(

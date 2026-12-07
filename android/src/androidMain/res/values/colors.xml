@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 自适应图标（API 26+）的背景层必须不透明：透明底会被多数启动器按黑色处理，
+         图标就变成黑底方块。这里给纯白，等价于 PC 图标落在浅色背景上的观感——
+         深绿勾 + 浅绿环，白环与白底自然融合。 -->
+    <color name="ic_launcher_background">#FFFFFFFF</color>
+</resources>

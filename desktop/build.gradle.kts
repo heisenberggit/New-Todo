@@ -13,9 +13,17 @@ plugins {
 kotlin {
     applyDefaultHierarchyTemplate()
 
+    // 只有热重载（hot.bat 传 -PhotReload）才把 toolchain 钉到 21：
+    // Compose Hot Reload 的 javaLauncher 取自 toolchain，未指定时默认要求 JBR 25。
+    // 普通构建不加 toolchain，用系统 JDK 25 编译（jvmTarget 仍为 21）。
+    if (providers.gradleProperty("hotReload").isPresent) {
+        jvmToolchain(21)
+    }
+
     jvm("desktop") {
         compilerOptions {
-            jvmTarget.set(JvmTarget.fromTarget(libs.versions.jdk.get()))
+            // Compose Hot Reload 依赖 JBR 21（JBR 目前只支持 Java 21），编译目标钉在 21
+            jvmTarget.set(JvmTarget.JVM_21)
         }
     }
 
@@ -36,13 +44,14 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "NewTodo"
-            // 版本号可由 CI 注入（要求 x.y.z 格式），本地构建时使用默认值
-            packageVersion = System.getenv("NEWTODO_VERSION_NAME") ?: "1.0.0"
+            packageVersion = "1.1.0"
             windows {
                 iconFile.set(project.file("src/desktopMain/resources/icon.ico"))
             }
             // JDK 25 下 Skiko 需要显式允许 native access，否则 jpackage 启动会崩
             jvmArgs.add("--enable-native-access=ALL-UNNAMED")
+            // 标题栏着色要反射拿窗口句柄（sun.awt.windows.WWindowPeer#getHWND）
+            jvmArgs.add("--add-opens=java.desktop/sun.awt.windows=ALL-UNNAMED")
             // jpackage 裁剪 runtime 需要显式打包这些 JDK 模块，否则 exe 启动即闪退
             modules(
                 "java.compiler",
@@ -67,6 +76,16 @@ tasks.register<JavaExec>("syncTest") {
     group = "verification"
     description = "Headless end-to-end sync test against the data capsule"
     mainClass.set("SyncTestKt")
+    val comp = kotlin.targets.getByName("desktop").compilations.getByName("main")
+    dependsOn(comp.compileTaskProvider)
+    classpath = files(comp.output.allOutputs, comp.runtimeDependencyFiles)
+}
+
+// 无窗口手势探针：用 ImageComposeScene 灌鼠标事件，验证长按拖拽是否触发
+tasks.register<JavaExec>("dragProbe") {
+    group = "verification"
+    description = "Headless pointer probe for the row long-press drag gesture"
+    mainClass.set("DragProbeKt")
     val comp = kotlin.targets.getByName("desktop").compilations.getByName("main")
     dependsOn(comp.compileTaskProvider)
     classpath = files(comp.output.allOutputs, comp.runtimeDependencyFiles)

@@ -37,10 +37,12 @@
 | 29 | photo_w29 | 峡江 | https://picsum.photos/id/1015/ |
 | 30 | photo_w30 | 火烧云 | https://picsum.photos/id/705/ |
 
+原始 9 张（photo_beach / desert / fern / field / gradient / lighthouse / safari / sea / tv_tower）为项目既有素材，未改动。
+
 ## 应用图标
 
 默认图标为项目自绘的绿色圆角勾选图形，源文件 `todo-v7-transparent.png`（1024×1024，透明底），
-各平台规格如下：
+由 `make_icons.py` 生成各平台规格：
 
 - `shared/src/commonMain/composeResources/drawable/app_icon.png`（512×512）
 - `android/src/androidMain/res/drawable/ic_launcher.png`（512×512）
@@ -61,4 +63,3 @@
 
 代码中保留了旧 id → 新图的迁移映射（`backgroundAliases`），
 已有数据库里存着旧背景 id 的清单会自动落到主题最接近的新图，不会突然变回纯色。
-

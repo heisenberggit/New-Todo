@@ -13,15 +13,18 @@ import org.newtodo.resources.Res
 import org.newtodo.resources.app_icon
 import org.newtodo.ui.NewTodoApp
 
-// 窗口最小正文尺寸 360×468。
-// 本机窗口装饰 insets = (top 31, left 8, bottom 8, right 8)，
-//   → 外框 = 正文 + 16（宽）/ +39（高），即最小外框 376×507。
+// 对齐 Microsoft To Do 窗口内容区尺寸。
+// 微软桌面端最小窗口实测（100% 缩放，1px = 1dp）：
+//   可见外框 362x502（含 1px 边框），标题栏 32，正文 360x468
+// 本应用 JFrame 装饰实测：insets = (top 31, left 8, bottom 8, right 8)
+//   → 外框 = 正文 + 16（宽）/ +39（高）
+// 所以最小外框 = 360+16 x 468+39 = 376x507，正文正好等于微软的 360x468。
 private const val MIN_CONTENT_WIDTH = 360
 private const val MIN_CONTENT_HEIGHT = 468
 private const val FALLBACK_MIN_WINDOW_WIDTH = 376
 private const val FALLBACK_MIN_WINDOW_HEIGHT = 507
 
-// 默认按最小外框开窗，启动即为紧凑布局
+// 默认就开在微软最小窗口尺寸，方便直接做像素差值与基线截图
 private const val DEFAULT_WINDOW_WIDTH = FALLBACK_MIN_WINDOW_WIDTH.toFloat()
 private const val DEFAULT_WINDOW_HEIGHT = FALLBACK_MIN_WINDOW_HEIGHT.toFloat()
 
@@ -132,6 +135,12 @@ fun main() = application {
         LaunchedEffect(window) {
             val (w, h) = computeMinFrameSize(window)
             window.minimumSize = java.awt.Dimension(w, h)
+            // 窗口句柄可能晚于首次组合就绪（要先真正显示出来才找得到）：
+            // 最多试 3 秒，仍失败就保持系统默认标题栏，并把原因留在 titlebar.log
+            repeat(30) {
+                if (org.newtodo.ui.desktop.WindowCaption.bind(window)) return@LaunchedEffect
+                delay(100)
+            }
         }
         NewTodoApp(viewModel)
     }

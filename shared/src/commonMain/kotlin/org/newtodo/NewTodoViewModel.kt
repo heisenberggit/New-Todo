@@ -46,6 +46,36 @@ class NewTodoViewModel(
     val isSyncing = mutableStateOf(false)
     val ioMessage = mutableStateOf("")
 
+    /**
+     * 排序是「一次性动作」，不是持续模式：列表永远按自定义顺序（order）显示。
+     * 点一次「按创建时间 / 名称 / 重要程度」就是把当前 order 按该规则重排一次，
+     * 排完仍然是自定义顺序，之后拖拽照常生效。所以没有「手动排序」这个模式可选。
+     */
+    fun sortTasksOnce(mode: String) {
+        scope.launch {
+            writeMutex.withLock {
+                val listId = selectedListId.value ?: return@withLock
+                val all = taskDao.getByListId(listId).filter { it.deletionDate == null }.sortedBy { it.order }
+                if (all.isEmpty()) return@withLock
+                // 未完成一段、已完成一段，各排各的，再把 order 整体压成 0..n-1
+                val active = all.filter { !it.completed }
+                val done = all.filter { it.completed }
+                fun sortGroup(items: List<Task>): List<Task> = when (mode) {
+                    "created" -> items.sortedBy { it.createdAt }
+                    "name" -> items.sortedBy { it.title.lowercase() }
+                    "priority" -> items.sortedByDescending { it.priority }
+                    else -> items
+                }
+                val ordered = sortGroup(active) + sortGroup(done)
+                val now = System.currentTimeMillis()
+                ordered.forEachIndexed { i, t ->
+                    if (t.order != i) taskDao.update(t.copy(order = i, modifiedAt = now))
+                }
+            }
+            refreshTasks()
+        }
+    }
+
     val userName: String get() = settings.data.value.syncUsername
     val syncUrl: String get() = settings.data.value.syncUrl
 
@@ -56,7 +86,8 @@ class NewTodoViewModel(
     }
 
 
-    private var colorIndex = 0
+    // 新建清单的配色轮换起点：默认从深绿（纯色主题第 5 项）开始
+    private var colorIndex = ListThemes.indexOfFirst { it.id == DEFAULT_LIST_THEME_ID }.coerceAtLeast(0)
 
     val archivedLists = mutableStateOf<List<TodoList>>(emptyList())
     // 首次加载完成标记：未完成前 UI 不渲染任务页，避免出现 null 列表的空壳（启动闪空白）
@@ -68,7 +99,24 @@ class NewTodoViewModel(
         loadJob = scope.launch {
             // 一次性查询并整体替换快照：避免 clear()+addAll() 两段式造成中间空列表瞬态
             // （空瞬态会让界面短暂拿到 null 列表，表现为闪空白/闪旧主题）
-            val all = listDao.getAll()
+            var all = listDao.getAll()
+            // 全新安装（库里从来没有过清单记录）时自动建一个空白清单，
+            // 用默认的深绿主题，避免新用户第一次打开只看到一片空界面
+            if (all.isEmpty()) {
+                val theme = ListThemes.firstOrNull { it.id == DEFAULT_LIST_THEME_ID } ?: ListThemes[0]
+                listDao.insert(
+                    TodoList(
+                        id = generateUuid(),
+                        name = DEFAULT_LIST_NAME,
+                        colorArgb = theme.topColor,
+                        order = 0,
+                        isHidden = false,
+                        themeId = theme.id,
+                        modifiedAt = System.currentTimeMillis(),
+                    )
+                )
+                all = listDao.getAll()
+            }
             val visible = all
                 .filter { it.deletionDate == null && !it.archived }
                 .sortedWith(compareByDescending<TodoList> { it.pinned }.thenBy { it.order })
@@ -162,7 +210,7 @@ class NewTodoViewModel(
             writeMutex.withLock {
                 val list = listDao.getById(id) ?: return@withLock
                 val theme = findListTheme(themeId) ?: return@withLock
-                val updated = list.copy(themeId = theme.id, colorArgb = theme.topColor, background = null, modifiedAt = System.currentTimeMillis())
+                val updated = list.copy(themeId = theme.id, colorArgb = theme.topColor, textColor = null, background = null, modifiedAt = System.currentTimeMillis())
                 // 先同步更新内存快照，避免界面等 load() 时短暂闪回旧色/默认蓝
                 lists.value = lists.value.map { if (it.id == id) updated else it }
                 listDao.update(updated)
@@ -233,7 +281,9 @@ class NewTodoViewModel(
                 val list = listDao.getById(id) ?: return@withLock
                 listDao.update(list.copy(archived = archived, modifiedAt = System.currentTimeMillis()))
                 if (archived && selectedListId.value == id) {
-                    selectedListId.value = null
+                    // 归档的是当前列表：直接改选剩余列表的第一个（与 load() 的规则一致）。
+                    // 不能先置空再等 load() 补选——置空的瞬间窄窗口会掉到列表页
+                    selectedListId.value = lists.value.firstOrNull { it.id != id }?.id
                 }
             }
             load()
@@ -273,6 +323,34 @@ class NewTodoViewModel(
         }
     }
 
+    /**
+     * 按侧栏当前的显示顺序重写 order。
+     *
+     * 侧栏的显示顺序是「置顶优先 + order」，而 [moveList] 只在 DB 的 order 序列里挪 delta 格，
+     * 一旦有置顶项、隐藏项或被搜索过滤掉的列表，两套索引就对不上，拖一格会落错位置。
+     * 这里直接吃 UI 的可见顺序：传进来的 id 依次编号 0..n-1，
+     * 没传进来的（隐藏 / 被搜索过滤）保持原有相对次序接在后面。
+     */
+    fun applyListDisplayOrder(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        scope.launch {
+            writeMutex.withLock {
+                val now = System.currentTimeMillis()
+                val all = listDao.getAll()
+                    .filter { it.deletionDate == null && !it.archived && !it.isHidden }
+                    .sortedBy { it.order }
+                val byId = all.associateBy { it.id }
+                val shown = orderedIds.filter { byId.containsKey(it) }
+                val rest = all.map { it.id }.filter { it !in shown }
+                (shown + rest).forEachIndexed { i, id ->
+                    val list = byId[id] ?: return@forEachIndexed
+                    if (list.order != i) listDao.update(list.copy(order = i, modifiedAt = now))
+                }
+            }
+            load()
+        }
+    }
+
     fun reorderList(fromId: String, toId: String) {
         scope.launch {
             writeMutex.withLock {
@@ -290,26 +368,35 @@ class NewTodoViewModel(
         }
     }
 
-    fun moveTaskOrder(id: String, delta: Int) {
+    /**
+     * 按「屏幕上看到的顺序」把任务挪到 [targetIndex]。
+     * 不能再用 delta：当前可能按优先级/星标分组显示，显示索引和 DB 里的 order 索引不是一回事，
+     * 用 delta 会落到错误的位置。这里直接用调用方给的显示顺序重排，并写回本组原有 order 槽位。
+     */
+    fun moveTaskToDisplayIndex(id: String, orderedIds: List<String>, targetIndex: Int) {
         scope.launch {
             writeMutex.withLock {
                 val listId = selectedListId.value ?: return@withLock
                 val all = taskDao.getByListId(listId).filter { it.deletionDate == null }.sortedBy { it.order }
                 val moving = all.firstOrNull { it.id == id } ?: return@withLock
-                // 界面按「未完成 / 已完成」分组展示，只在同组内重排：
-                // 全量混排时拖动会与隐藏的已完成任务交换 order，表现为「拖了但没动」
+                // 界面按「未完成 / 已完成」分组展示，只在同组内重排
                 val group = all.filter { it.completed == moving.completed }
-                val index = group.indexOfFirst { it.id == id }
-                val target = (index + delta).coerceIn(0, group.size - 1)
-                if (target == index) return@withLock
-                val reordered = group.toMutableList()
-                val item = reordered.removeAt(index)
-                reordered.add(target, item)
-                // 用本组原有的 order 槽位重排，不打乱另一组的相对位置；
-                // 拖拽排序也要提升 modifiedAt，否则跨设备同步时旧时间戳的排序会被丢弃/回退
-                val slots = group.map { it.order }.sorted()
+                val groupSet = group.map { it.id }.toSet()
+                val display = orderedIds.filter { it in groupSet }.toMutableList()
+                val from = display.indexOf(id)
+                if (from < 0) return@withLock
+                val to = targetIndex.coerceIn(0, display.size - 1)
+                if (to == from) return@withLock
+                display.removeAt(from)
+                display.add(to, id)
+                val byId = group.associateBy { it.id }
+                // 只用「参与重排的这些任务」原来占的 order 槽位，不能借用整组的槽位：
+                // 搜索过滤时显示的只是整组的一部分，借整组槽位会与未显示的任务撞号，顺序变得不确定
+                val slots = display.mapNotNull { byId[it]?.order }.sorted()
                 val now = System.currentTimeMillis()
-                reordered.forEachIndexed { i, t -> taskDao.update(t.copy(order = slots[i], modifiedAt = now)) }
+                display.forEachIndexed { i, tid ->
+                    byId[tid]?.let { taskDao.update(it.copy(order = slots[i], modifiedAt = now)) }
+                }
             }
             refreshTasks()
         }
@@ -340,6 +427,26 @@ class NewTodoViewModel(
                 val updated = list.copy(
                     themeId = null,
                     colorArgb = colorArgb,
+                    textColor = null,
+                    background = null,
+                    modifiedAt = System.currentTimeMillis(),
+                )
+                lists.value = lists.value.map { if (it.id == id) updated else it }
+                listDao.update(updated)
+            }
+            load()
+        }
+    }
+
+    /** 自定义「纯色 + 字体」：背景色与字体色分别指定，themeId 置空后由 resolveListTheme 合成主题 */
+    fun setListCustomTheme(id: String, backgroundColor: Long, textColor: Long) {
+        scope.launch {
+            writeMutex.withLock {
+                val list = listDao.getById(id) ?: return@withLock
+                val updated = list.copy(
+                    themeId = null,
+                    colorArgb = backgroundColor,
+                    textColor = textColor,
                     background = null,
                     modifiedAt = System.currentTimeMillis(),
                 )
@@ -409,7 +516,23 @@ class NewTodoViewModel(
 
     fun toggleStar(id: String) {
         scope.launch {
-            taskDao.togglePriority(id, System.currentTimeMillis())
+            writeMutex.withLock {
+                val t = taskDao.getById(id) ?: return@withLock
+                val now = System.currentTimeMillis()
+                if (t.priority == 0) {
+                    // 打星：设置里勾了「星标后移到顶部」，就把这张挪到所在段（未完成/已完成）的最前；
+                    // 取消星标只改优先级，位置不动
+                    val order = if (settings.data.value.starTasksTop) {
+                        val group = taskDao.getByListId(t.listId)
+                            .filter { it.deletionDate == null && it.completed == t.completed }
+                        val min = group.minOfOrNull { it.order } ?: 0
+                        if (t.order != min) min - 1 else t.order
+                    } else t.order
+                    taskDao.update(t.copy(priority = 1, order = order, modifiedAt = now))
+                } else {
+                    taskDao.update(t.copy(priority = 0, modifiedAt = now))
+                }
+            }
             refreshTasks()
         }
     }
@@ -517,6 +640,12 @@ class NewTodoViewModel(
         }
     }
 }
+/** 新建清单与首次启动使用的默认主题：纯色主题第 5 项（深绿） */
+const val DEFAULT_LIST_THEME_ID = "dark_green"
+
+/** 全新安装时自动创建的空白清单名称 */
+const val DEFAULT_LIST_NAME = "我的任务"
+
 data class ListTheme(
     val id: String,
     val topColor: Long,
@@ -545,3 +674,30 @@ val ListThemes = listOf(
 )
 
 fun findListTheme(themeId: String?): ListTheme? = ListThemes.find { it.id == themeId }
+
+/**
+ * 解析清单实际生效的主题：
+ * 自定义字体色（textColor 非空）时合成一个动态主题（背景 = colorArgb、文字 = textColor），
+ * 否则回落到预设主题。
+ */
+fun resolveListTheme(list: TodoList?): ListTheme? {
+    if (list == null) return null
+    val customTextColor = list.textColor ?: return findListTheme(list.themeId)
+    return ListTheme(
+        id = "custom",
+        topColor = list.colorArgb,
+        bottomColor = list.colorArgb,
+        textColor = customTextColor,
+        fabColor = 0xFFFFFFFF,
+        fabIconColor = list.colorArgb,
+        isLight = isLightArgb(list.colorArgb),
+    )
+}
+
+/** 粗略亮度判断（sRGB 加权）：用于区分浅底与深底 */
+fun isLightArgb(argb: Long): Boolean {
+    val r = ((argb shr 16) and 0xFF) / 255.0
+    val g = ((argb shr 8) and 0xFF) / 255.0
+    val b = (argb and 0xFF) / 255.0
+    return 0.299 * r + 0.587 * g + 0.114 * b > 0.62
+}

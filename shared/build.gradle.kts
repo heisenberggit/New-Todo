@@ -22,7 +22,8 @@ kotlin {
     }
     jvm {
         compilerOptions {
-            jvmTarget.set(JvmTarget.fromTarget(libs.versions.jdk.get()))
+            // 与桌面端保持一致：JBR 21 要求编译目标 ≤ 21
+            jvmTarget.set(JvmTarget.JVM_21)
         }
     }
     sourceSets {
@@ -47,6 +48,8 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.androidx.activity.compose)
+            // WindowCompat：系统栏图标明暗控制
+            implementation(libs.androidx.core.ktx)
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.okhttp)

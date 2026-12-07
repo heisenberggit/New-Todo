@@ -7,7 +7,7 @@ import androidx.sqlite.SQLiteConnection
 
 @Database(
     entities = [TodoList::class, Task::class],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class NewTodoDatabase : RoomDatabase() {
@@ -69,6 +69,16 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
 val MIGRATION_6_7 = object : Migration(6, 7) {
     override suspend fun migrate(connection: SQLiteConnection) {
         val statement = connection.prepare("ALTER TABLE lists ADD COLUMN modifiedAt INTEGER NOT NULL DEFAULT 0")
+        try {
+            statement.step()
+        } finally {
+            statement.close()
+        }
+    }
+}
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        val statement = connection.prepare("ALTER TABLE lists ADD COLUMN textColor INTEGER")
         try {
             statement.step()
         } finally {

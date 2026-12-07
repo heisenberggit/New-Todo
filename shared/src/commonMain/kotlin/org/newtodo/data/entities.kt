@@ -19,6 +19,8 @@ data class TodoList(
     val pinned: Boolean = false,
     val themeId: String? = null,
     val archived: Boolean = false,
+    /** 自定义主题的字体色；null 表示沿用预设主题或默认白字 */
+    val textColor: Long? = null,
     val modifiedAt: Long = 0L,
 )
 

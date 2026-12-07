@@ -22,7 +22,18 @@ Thumbs.db
 NI/
 参考图/
 qa-shots/
+screenshots/
+.newtodo/
 项目完整报告-*.md
+设置文案清单.xlsx
+
+# ---------------- 本机脚本与调试产物 ----------------
+hot.bat
+hot.log
+*.apk
+*.db
+_*.png
+_*.jpg
 
 # ---------------- 素材处理脚手架 ----------------
 # 壁纸来源与许可见 wallpapers-src/CREDITS.md（保留），中间调试图不入库
