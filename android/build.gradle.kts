@@ -46,8 +46,9 @@ android {
         applicationId = "org.newtodo"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 10100
-        versionName = "1.1.0"
+        // 版本号：默认取本文件的值；Release 工作流通过环境变量覆盖（见 README）
+        versionCode = System.getenv("NEWTODO_VERSION_CODE")?.toIntOrNull() ?: 10100
+        versionName = System.getenv("NEWTODO_VERSION_NAME") ?: "1.1.0"
     }
 
     compileOptions {

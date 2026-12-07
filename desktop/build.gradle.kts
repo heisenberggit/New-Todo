@@ -44,7 +44,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "NewTodo"
-            packageVersion = "1.1.0"
+            // 版本号：默认取本文件的值；Release 工作流通过环境变量覆盖（见 README）
+            packageVersion = System.getenv("NEWTODO_VERSION_NAME") ?: "1.1.0"
             windows {
                 iconFile.set(project.file("src/desktopMain/resources/icon.ico"))
             }

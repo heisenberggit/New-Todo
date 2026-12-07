@@ -79,7 +79,7 @@ git push origin v1.0.0
 
 ### 本地覆盖版本号
 
-两个构建脚本都支持通过环境变量指定版本，未设置时使用 `1.0.0` / `1`：
+两个构建脚本都支持通过环境变量指定版本，未设置时取脚本里的默认值（当前 `1.1.0` / `10100`）：
 
 ```bash
 NEWTODO_VERSION_NAME=1.2.3 NEWTODO_VERSION_CODE=10203 ./gradlew :android:assembleRelease
